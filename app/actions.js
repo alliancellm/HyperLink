@@ -11,7 +11,7 @@ function generateShortCode() {
   return result;
 }
 
-export async function createShortUrl(formData) {
+export async function createShortUrl(formData, userId = null) {
   const originalUrl = formData.get('url');
 
   if (!originalUrl) {
@@ -29,18 +29,13 @@ export async function createShortUrl(formData) {
   let attempts = 0;
 
   while (!isUnique && attempts < 5) {
-    console.log(`[Döngü] Deneme ${attempts + 1}: Kod kontrol ediliyor -> ${shortCode}`);
-    
     const { data, error } = await supabase
       .from('links')
       .select('id')
       .eq('short_code', shortCode)
-      .maybeSingle(); // 0 satır dönerse hata fırlatmaz, null döner.
+      .maybeSingle();
 
-    if (error) {
-      console.error('[Supabase Bağlantı Hatası]:', error.message);
-      return { error: `Veritabanı sorgu hatası: ${error.message}` };
-    }
+    if (error) return { error: `Veritabanı hatası: ${error.message}` };
 
     if (!data) {
       isUnique = true;
@@ -50,22 +45,19 @@ export async function createShortUrl(formData) {
     }
   }
 
-  if (!isUnique) {
-    return { error: 'Benzersiz kod üretilemedi, lütfen tekrar deneyin.' };
-  }
+  if (!isUnique) return { error: 'Benzersiz kod üretilemedi.' };
 
-  console.log('[Supabase] Veritabanına kayıt isteği gönderiliyor...');
   const { data, error } = await supabase
     .from('links')
-    .insert([{ original_url: originalUrl, short_code: shortCode }])
+    .insert([{ 
+      original_url: originalUrl, 
+      short_code: shortCode,
+      user_id: userId // Kullanıcı ID'si mevcutsa eşleştirilir
+    }])
     .select()
     .maybeSingle();
 
-  if (error) {
-    console.error('[Supabase Kayıt Hatası]:', error.message);
-    return { error: 'Veritabanı kayıt hatası: ' + error.message };
-  }
+  if (error) return { error: 'Veritabanı kayıt hatası: ' + error.message };
 
-  console.log('[Supabase] Kayıt başarılı:', data);
   return { success: true, data };
 }
