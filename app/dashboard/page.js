@@ -7,30 +7,17 @@ import { createShortUrl, deleteShortUrl } from '../actions';
 import Header from '../../components/Header';
 import Breadcrumbs from '../../components/Breadcrumbs';
 import { useAuth } from '../../contexts/AuthContext';
+import Highcharts from 'highcharts/highmaps';
+import HighchartsReact from 'highcharts-react-official';
 
-// Optimize Vektörel Dünya Haritası Veri Modeli - Dünya Projeksiyonu
-const WORLD_MAP_PATHS = [
-  { id: 'TR', name: 'Türkiye', path: 'M560,135 L580,135 L590,145 L575,150 L555,145 Z' },
-  { id: 'US', name: 'Amerika Birleşik Devletleri', path: 'M110,105 L230,105 L220,155 L100,145 Z' },
-  { id: 'DE', name: 'Almanya', path: 'M495,95 L510,95 L510,110 L495,110 Z' },
-  { id: 'GB', name: 'Birleşik Krallık', path: 'M465,80 L480,85 L475,100 L460,95 Z' },
-  { id: 'FR', name: 'Fransa', path: 'M475,110 L495,110 L490,130 L470,130 Z' },
-  { id: 'IN', name: 'Hindistan', path: 'M660,175 L700,180 L690,215 L655,195 Z' },
-  { id: 'CN', name: 'Çin', path: 'M700,125 L790,125 L780,175 L690,165 Z' },
-  { id: 'RU', name: 'Rusya', path: 'M520,45 L840,35 L790,105 L550,95 Z' },
-  { id: 'BR', name: 'Brezilya', path: 'M260,215 L320,235 L300,305 L240,255 Z' },
-  { id: 'AU', name: 'Avustralya', path: 'M800,285 L880,295 L860,345 L780,335 Z' },
-  { id: 'CA', name: 'Kanada', path: 'M100,70 L230,70 L220,100 L90,90 Z' },
-  { id: 'MX', name: 'Meksika', path: 'M130,155 L200,155 L190,175 L120,170 Z' },
-  { id: 'AR', name: 'Arjantin', path: 'M280,280 L320,290 L310,340 L270,320 Z' },
-  { id: 'ZA', name: 'Güney Afrika', path: 'M520,280 L560,285 L550,320 L510,310 Z' },
-  { id: 'JP', name: 'Japonya', path: 'M820,130 L840,130 L835,150 L815,145 Z' },
-  { id: 'KR', name: 'Güney Kore', path: 'M795,140 L810,140 L805,155 L790,150 Z' },
-  { id: 'IT', name: 'İtalya', path: 'M490,115 L500,115 L495,130 L485,125 Z' },
-  { id: 'ES', name: 'İspanya', path: 'M460,120 L480,120 L475,135 L455,130 Z' },
-  { id: 'NL', name: 'Hollanda', path: 'M485,95 L495,95 L495,105 L485,105 Z' },
-  { id: 'PL', name: 'Polonya', path: 'M510,95 L525,95 L525,110 L510,110 Z' }
-];
+// Highcharts accessibility warning'ini devre dışı bırak
+if (typeof Highcharts === 'object') {
+  Highcharts.setOptions({
+    accessibility: {
+      enabled: false
+    }
+  });
+}
 
 export default function Dashboard() {
   const { user, signOut } = useAuth();
@@ -48,8 +35,6 @@ export default function Dashboard() {
   const [linkToDelete, setLinkToDelete] = useState(null);
   const [deletingLink, setDeletingLink] = useState(null);
   
-  // Harita Etkileşim Durumları
-  const [tooltip, setTooltip] = useState({ show: false, x: 0, y: 0, content: '' });
   const router = useRouter();
 
   useEffect(() => {
@@ -158,15 +143,69 @@ export default function Dashboard() {
 
   const totalHits = analytics.length || 1;
 
-  // Koroplet Renk Skalası Yoğunluk Hesaplayıcı (Choropleth Scale)
-  function getCountryColor(countryId) {
-    const count = metrics.country[countryId] || 0;
-    if (count === 0) return 'fill-slate-800 stroke-slate-700';
-    const ratio = count / totalHits;
-    if (ratio > 0.5) return 'fill-blue-500 stroke-blue-400';
-    if (ratio > 0.2) return 'fill-blue-600/80 stroke-blue-500';
-    return 'fill-blue-700/50 stroke-blue-600';
-  }
+  // Highcharts harita konfigürasyonu
+  const mapOptions = {
+    chart: {
+      backgroundColor: 'transparent',
+      height: 350,
+    },
+    title: {
+      text: null
+    },
+    mapNavigation: {
+      enabled: false
+    },
+    colorAxis: {
+      min: 0,
+      max: Math.max(...Object.values(metrics.country), 1),
+      stops: [
+        [0, '#1e293b'],
+        [0.2, '#1e40af'],
+        [0.5, '#2563eb'],
+        [1, '#3b82f6']
+      ],
+      labels: {
+        style: {
+          color: '#94a3b8'
+        }
+      }
+    },
+    tooltip: {
+      backgroundColor: 'rgba(15, 23, 42, 0.95)',
+      borderColor: '#334155',
+      borderRadius: 12,
+      style: {
+        color: '#60a5fa',
+        fontSize: '12px',
+        fontWeight: 'bold'
+      },
+      formatter: function() {
+        const count = metrics.country[this.point['hc-key']] || 0;
+        return `${this.point.name}: ${count} Tıklanma`;
+      }
+    },
+    series: [{
+      type: 'map',
+      mapData: 'https://code.highcharts.com/mapdata/custom/world-continents.js',
+      data: Object.entries(metrics.country).map(([code, count]) => ({
+        'hc-key': code.toLowerCase(),
+        value: count
+      })),
+      name: 'Tıklanma',
+      states: {
+        hover: {
+          color: '#60a5fa',
+          borderColor: '#93c5fd'
+        }
+      },
+      borderColor: '#334155',
+      borderWidth: 0.5,
+      nullColor: '#1e293b'
+    }],
+    credits: {
+      enabled: false
+    }
+  };
 
   if (loading) {
     return (
@@ -324,42 +363,12 @@ export default function Dashboard() {
             <p className="text-[11px] text-slate-500 font-mono mt-0.5">Ülke bazlı toplam tıklama yoğunluk haritası</p>
           </div>
           
-          <div className="w-full overflow-hidden bg-slate-950/40 border border-slate-900 rounded-2xl p-4 flex items-center justify-center relative">
-            <svg 
-              viewBox="0 0 900 350" 
-              preserveAspectRatio="xMidYMid meet"
-              className="w-full h-auto max-h-[350px] select-none transition-all duration-300"
-            >
-              <g className="map-layer">
-                {WORLD_MAP_PATHS.map((country) => (
-                  <path
-                    key={country.id}
-                    d={country.path}
-                    className={`${getCountryColor(country.id)} transition-all duration-200 cursor-pointer hover:opacity-80 hover:scale-105 transform-gpu`}
-                    onMouseEnter={(e) => {
-                      const count = metrics.country[country.id] || 0;
-                      setTooltip({
-                        show: true,
-                        x: e.nativeEvent.offsetX,
-                        y: e.nativeEvent.offsetY - 40,
-                        content: `${country.name}: ${count} Tıklanma`
-                      });
-                    }}
-                    onMouseLeave={() => setTooltip({ ...tooltip, show: false })}
-                  />
-                ))}
-              </g>
-            </svg>
-
-            {/* Dinamik Tooltip Bileşeni */}
-            {tooltip.show && (
-              <div 
-                className="absolute bg-slate-950/95 backdrop-blur-md border border-slate-800 px-4 py-2 rounded-xl text-xs font-bold shadow-2xl pointer-events-none text-blue-400 z-30 transition-transform duration-75"
-                style={{ left: `${tooltip.x}px`, top: `${tooltip.y}px` }}
-              >
-                {tooltip.content}
-              </div>
-            )}
+          <div className="w-full overflow-hidden bg-slate-950/40 border border-slate-900 rounded-2xl p-4">
+            <HighchartsReact
+              highcharts={Highcharts}
+              options={mapOptions}
+              constructorType={'mapChart'}
+            />
           </div>
         </section>
 

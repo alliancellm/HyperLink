@@ -4,6 +4,15 @@
 Proje tamamen fonksiyonel durumda. Tüm temel özellikler çalışıyor.
 
 ## Son Değişiklikler
+- Dünya haritası kapsamlı optimizasyon (Highcharts Maps):
+  - Manuel SVG WORLD_MAP_PATHS dizisi kaldırıldı
+  - Highcharts Maps kütüphanesi entegre edildi
+  - @highcharts/map-collection ile dünya harita veri seti eklendi
+  - Tüm dünya ülkeleri artık haritada gösteriliyor
+  - Tooltip mekanizması bölge bazlı positioning'e güncellendi
+  - Hover efektinde scale yerine renk/opaklık geçişi kullanıldı
+  - Responsive viewBox yapısı sağlandı
+  - Choropleth renk skalası optimize edildi
 - Link yönetim paneli kapsamlı optimizasyon:
   - deleteShortUrl server action'ı oluşturuldu
   - Link listesine max-height ve scroll eklendi (500px)
