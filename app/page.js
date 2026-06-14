@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { createShortUrl } from './actions';
+import Header from '../components/Header';
 
 export default function Home() {
   const [result, setResult] = useState(null);
@@ -46,25 +47,7 @@ export default function Home() {
     <div className="min-h-screen bg-[#060913] text-slate-100 overflow-hidden relative selection:bg-blue-500/30 selection:text-blue-200">
       
       {/* Üst Navigasyon Çubuğu */}
-      <header className="relative z-20 max-w-7xl mx-auto px-6 h-20 flex items-center justify-between border-b border-slate-900">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
-            <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
-            </svg>
-          </div>
-          <span className="font-black text-xl tracking-tight bg-gradient-to-r from-white to-slate-400 bg-clip-text text-transparent">Hyperlink</span>
-        </div>
-        
-        <div className="flex items-center gap-4">
-          <Link href="/login" className="text-sm font-semibold text-slate-400 hover:text-white transition-colors duration-200">
-            Giriş Yap
-          </Link>
-          <Link href="/register" className="text-sm font-semibold bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-200 px-4 py-2 rounded-xl transition-all duration-200">
-            Kayıt Ol
-          </Link>
-        </div>
-      </header>
+      <Header />
 
       {/* Arka Plan Ortam Aydınlatmaları */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[1000px] h-[400px] bg-gradient-to-b from-blue-600/10 to-transparent blur-[140px] pointer-events-none" />
@@ -74,11 +57,8 @@ export default function Home() {
       <main className="relative z-10 max-w-5xl mx-auto px-6 pt-16 pb-24 flex flex-col items-center">
         
         {/* Kahraman (Hero) / Banner Bölümü */}
-        <section className="text-center max-w-3xl space-y-6 mb-16">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-blue-500/5 border border-blue-500/15 rounded-full backdrop-blur-md animate-fade-in">
-            <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
-            <span className="text-[11px] font-bold tracking-wider uppercase text-blue-400">Gelişmiş Analitik Platformu</span>
-          </div>
+        <section className="text-center max-w-3xl space-y-6 mb-16 mt-16">
+         
           
           <h1 className="text-4xl sm:text-5xl md:text-6xl font-black tracking-tight leading-[1.1] text-white">
             Bağlantılarınızı Kısaltın,{' '}

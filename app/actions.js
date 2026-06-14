@@ -5,7 +5,7 @@ import { supabase } from '../lib/supabase';
 function generateShortCode() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let result = '';
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 8; i++) {
     result += chars.charAt(Math.floor(Math.random() * chars.length));
   }
   return result;
@@ -60,4 +60,37 @@ export async function createShortUrl(formData, userId = null) {
   if (error) return { error: 'Veritabanı kayıt hatası: ' + error.message };
 
   return { success: true, data };
+}
+
+export async function deleteShortUrl(linkId, userId) {
+  try {
+    // Önce linkin kullanıcının olup olmadığını kontrol et
+    const { data: link, error: fetchError } = await supabase
+      .from('links')
+      .select('user_id')
+      .eq('id', linkId)
+      .maybeSingle();
+
+    if (fetchError) return { error: `Veritabanı hatası: ${fetchError.message}` };
+    if (!link) return { error: 'Link bulunamadı.' };
+    if (link.user_id !== userId) return { error: 'Bu linki silme yetkiniz yok.' };
+
+    // Linki sil
+    const { error: deleteError } = await supabase
+      .from('links')
+      .delete()
+      .eq('id', linkId);
+
+    if (deleteError) return { error: `Silme hatası: ${deleteError.message}` };
+
+    // İlgili analytics kayıtlarını da sil
+    await supabase
+      .from('analytics')
+      .delete()
+      .eq('link_id', linkId);
+
+    return { success: true };
+  } catch (error) {
+    return { error: `Beklenmeyen hata: ${error.message}` };
+  }
 }
