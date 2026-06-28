@@ -82,7 +82,8 @@ export default async function RedirectPage({ params }) {
   const ip = headerList.get('x-real-ip') || headerList.get('x-forwarded-for') || '0.0.0.0';
   const country = headerList.get('x-vercel-ip-country') || 'Bilinmiyor';
   const city = headerList.get('x-vercel-ip-country-region') || 'Bilinmiyor';
-  
+   
+
   const uaData = parseAdvancedUserAgent(userAgent);
 
   await Promise.all([
