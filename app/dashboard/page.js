@@ -24,6 +24,13 @@ if (typeof Highcharts === 'object') {
 
 const emptySubscribe = () => () => {};
 
+function getTopKey(record) {
+  const entries = Object.entries(record);
+  if (entries.length === 0) return '—';
+  entries.sort((a, b) => b[1] - a[1]);
+  return entries[0][0];
+}
+
 export default function Dashboard() {
   const { user, loading: authLoading } = useAuth();
   const [links, setLinks] = useState([]);
@@ -42,37 +49,32 @@ export default function Dashboard() {
   );
   const mounted = Boolean(origin);
 
-  // Silme Modal State'leri
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [linkToDelete, setLinkToDelete] = useState(null);
   const [deletingLink, setDeletingLink] = useState(null);
 
   const router = useRouter();
 
-  const fetchDashboardData = useCallback(
-    async () => {
-      setRefreshing(true);
-
-      try {
-        const res = await getDashboardDataAction();
-        if (res?.unauthorized) {
-          router.replace('/login');
-          return;
-        }
-        if (res?.error) {
-          setError(res.error);
-        } else {
-          setLinks(res?.links || []);
-          setAnalytics(res?.analytics || []);
-        }
-      } catch {
-        setError('Dashboard verileri yüklenirken hata oluştu.');
-      } finally {
-        setRefreshing(false);
+  const fetchDashboardData = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const res = await getDashboardDataAction();
+      if (res?.unauthorized) {
+        router.replace('/login');
+        return;
       }
-    },
-    [router]
-  );
+      if (res?.error) {
+        setError(res.error);
+      } else {
+        setLinks(res?.links || []);
+        setAnalytics(res?.analytics || []);
+      }
+    } catch {
+      setError('Dashboard verileri yüklenirken hata oluştu.');
+    } finally {
+      setRefreshing(false);
+    }
+  }, [router]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -114,6 +116,18 @@ export default function Dashboard() {
     };
   }, [authLoading, user, router]);
 
+  useEffect(() => {
+    if (!deleteModalOpen) return;
+    function handleKeyDown(e) {
+      if (e.key === 'Escape' && !deletingLink) {
+        setDeleteModalOpen(false);
+        setLinkToDelete(null);
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [deleteModalOpen, deletingLink]);
+
   async function handleCreate(e) {
     e.preventDefault();
     setError(null);
@@ -129,7 +143,7 @@ export default function Dashboard() {
     } else if (response.data) {
       setUrlInput('');
       setLinks((prev) => [response.data, ...prev]);
-      setSuccess('Link başarıyla oluşturuldu!');
+      setSuccess('Bağlantı oluşturuldu.');
       setTimeout(() => setSuccess(null), 3000);
     }
   }
@@ -166,11 +180,11 @@ export default function Dashboard() {
   }
 
   function closeDeleteModal() {
+    if (deletingLink) return;
     setDeleteModalOpen(false);
     setLinkToDelete(null);
   }
 
-  // Veri Metrik Ayrıştırma Motoru
   const metrics = useMemo(() => {
     return analytics.reduce(
       (acc, curr) => {
@@ -195,9 +209,11 @@ export default function Dashboard() {
     );
   }, [analytics]);
 
-  const totalHits = analytics.length || 1;
+  const totalClicks = analytics.length;
+  const totalHitsDivisor = totalClicks || 1;
+  const topDevice = useMemo(() => getTopKey(metrics.device), [metrics.device]);
+  const topBrowser = useMemo(() => getTopKey(metrics.browser), [metrics.browser]);
 
-  // Tamamen yerel @highcharts/map-collection TopoJSON ile harita konfigürasyonu
   const mapOptions = useMemo(() => {
     const countryValues = Object.values(metrics.country);
     const maxVal = countryValues.length > 0 ? Math.max(...countryValues, 1) : 1;
@@ -206,41 +222,35 @@ export default function Dashboard() {
       chart: {
         map: worldMap,
         backgroundColor: 'transparent',
-        height: 350,
+        height: 320,
       },
-      title: {
-        text: null,
-      },
-      mapNavigation: {
-        enabled: false,
-      },
+      title: { text: null },
+      mapNavigation: { enabled: false },
       colorAxis: {
         min: 0,
         max: maxVal,
         stops: [
-          [0, '#1e293b'],
-          [0.2, '#1e40af'],
-          [0.5, '#2563eb'],
-          [1, '#3b82f6'],
+          [0, '#161a20'],
+          [0.35, '#1e3a8a'],
+          [0.7, '#2563eb'],
+          [1, '#60a5fa'],
         ],
         labels: {
-          style: {
-            color: '#94a3b8',
-          },
+          style: { color: '#9ba3ae', fontSize: '11px' },
         },
       },
       tooltip: {
-        backgroundColor: 'rgba(15, 23, 42, 0.95)',
-        borderColor: '#334155',
-        borderRadius: 12,
+        backgroundColor: '#111418',
+        borderColor: '#303742',
+        borderRadius: 6,
         style: {
-          color: '#60a5fa',
+          color: '#f0f3f6',
           fontSize: '12px',
-          fontWeight: 'bold',
+          fontWeight: '500',
         },
         formatter: function () {
           const count = this.point.value ?? 0;
-          return `${this.point.name}: ${count} Tıklanma`;
+          return `${this.point.name}: ${count} tıklama`;
         },
       },
       series: [
@@ -251,129 +261,155 @@ export default function Dashboard() {
             'hc-key': code,
             value: count,
           })),
-          name: 'Tıklanma',
+          name: 'Tıklama',
           states: {
             hover: {
               color: '#60a5fa',
               borderColor: '#93c5fd',
             },
           },
-          borderColor: '#334155',
+          borderColor: '#22272f',
           borderWidth: 0.5,
-          nullColor: '#1e293b',
+          nullColor: '#161a20',
         },
       ],
-      credits: {
-        enabled: false,
-      },
+      credits: { enabled: false },
     };
   }, [metrics.country]);
 
   if (authLoading || loading || !user) {
     return (
-      <div className="min-h-screen bg-[#090d16] flex items-center justify-center text-slate-400 font-mono text-xs tracking-widest">
-        METRIKLER_YUKLENIYOR...
+      <div className="min-h-screen bg-[var(--bg-canvas)] flex items-center justify-center text-[var(--text-secondary)] font-mono text-xs">
+        Metrikler yükleniyor...
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#060913] text-slate-100 overflow-hidden relative selection:bg-blue-500/30 selection:text-blue-200">
-      {/* Header */}
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
       <Header />
 
-      {/* Arka Plan Ortam Aydınlatmaları */}
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[1000px] h-[400px] bg-gradient-to-b from-blue-600/10 to-transparent blur-[140px] pointer-events-none" />
-      <div className="absolute top-[30%] right-10 w-[350px] h-[350px] bg-indigo-600/5 blur-[100px] rounded-full pointer-events-none" />
-
-      <main className="relative z-10 max-w-7xl mx-auto px-6 pt-24 pb-24 space-y-8">
-        {/* Breadcrumbs */}
-        <Breadcrumbs items={[{ label: 'Dashboard' }]} />
-
-        {/* Toast Notification */}
-        {success && (
-          <div className="fixed top-24 right-6 z-50 animate-slide-in">
-            <div className="bg-emerald-500/10 border border-emerald-500/20 backdrop-blur-md px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3">
-              <div className="w-8 h-8 rounded-full bg-emerald-500/20 flex items-center justify-center">
-                <svg className="w-4 h-4 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                </svg>
-              </div>
-              <span className="text-sm font-semibold text-emerald-400">{success}</span>
-            </div>
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        {/* Üst Başlık ve Breadcrumb */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <Breadcrumbs items={[{ label: 'Dashboard' }]} />
+            <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+              Bağlantı ve Analitik Paneli
+            </h1>
           </div>
-        )}
+          <button
+            type="button"
+            onClick={() => fetchDashboardData()}
+            disabled={refreshing}
+            className="self-start sm:self-auto px-3.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-50"
+          >
+            {refreshing ? 'Yenileniyor...' : 'Verileri Yenile'}
+          </button>
+        </div>
 
-        {/* Link Kısaltma Paneli */}
-        <section className="bg-slate-900/30 border border-slate-800/60 backdrop-blur-2xl p-6 md:p-8 rounded-3xl shadow-2xl shadow-black/50 space-y-4">
-          <form onSubmit={handleCreate} className="space-y-4">
-            <div className="space-y-2">
-              <label className="block text-xs font-bold uppercase tracking-widest text-slate-400/80">
-                Analiz Edilecek URL
-              </label>
-              <div className="relative group flex flex-col sm:flex-row gap-3">
-                <div className="relative flex-1">
-                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-500 group-focus-within:text-blue-400 transition-colors duration-200">
-                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
-                    </svg>
-                  </div>
-                  <input
-                    type="url"
-                    name="url"
-                    required
-                    value={urlInput}
-                    onChange={(e) => setUrlInput(e.target.value)}
-                    placeholder="https://example.com/very-long-link"
-                    className="w-full pl-12 pr-4 py-4 bg-slate-950/80 border border-slate-800 rounded-2xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:outline-none text-slate-200 transition-all duration-300 placeholder:text-slate-600 text-sm md:text-base font-medium shadow-inner"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={actionLoading}
-                  className="sm:w-auto w-full relative overflow-hidden bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold py-4 px-8 rounded-2xl transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-blue-600/10 hover:scale-[1.01] active:scale-[0.99] whitespace-nowrap text-sm md:text-base"
-                >
-                  {actionLoading ? 'Kısaltılıyor...' : 'Kısalt ve İzle'}
-                </button>
-              </div>
+        {/* Özet Metrik Şeridi */}
+        <section
+          aria-label="Özet metrikler"
+          className="grid grid-cols-2 lg:grid-cols-4 gap-3"
+        >
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+            <p className="text-xs text-[var(--text-muted)]">Toplam Bağlantı</p>
+            <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-[var(--text-primary)]">
+              {links.length}
+            </p>
+          </div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+            <p className="text-xs text-[var(--text-muted)]">Toplam Tıklama</p>
+            <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-[var(--text-primary)]">
+              {totalClicks}
+            </p>
+          </div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+            <p className="text-xs text-[var(--text-muted)]">Baskın Cihaz</p>
+            <p className="mt-1 text-lg font-medium text-[var(--text-primary)] truncate">
+              {topDevice}
+            </p>
+          </div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+            <p className="text-xs text-[var(--text-muted)]">Baskın Tarayıcı</p>
+            <p className="mt-1 text-lg font-medium text-[var(--text-primary)] truncate">
+              {topBrowser}
+            </p>
+          </div>
+        </section>
+
+        {/* Yeni Link Oluşturma Çubuğu */}
+        <section
+          aria-labelledby="create-link-label"
+          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3"
+        >
+          <form onSubmit={handleCreate} className="space-y-2">
+            <label
+              id="create-link-label"
+              htmlFor="dashboard-url-input"
+              className="block text-xs font-medium uppercase tracking-wider text-[var(--text-secondary)]"
+            >
+              Yeni Kısa Bağlantı
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                id="dashboard-url-input"
+                type="url"
+                name="url"
+                required
+                value={urlInput}
+                onChange={(e) => setUrlInput(e.target.value)}
+                placeholder="https://example.com/uzun-baglanti"
+                className="flex-1 px-3.5 py-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-sm font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none transition-colors"
+              />
+              <button
+                type="submit"
+                disabled={actionLoading}
+                className="px-5 py-2 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                {actionLoading ? 'Kısaltılıyor...' : 'Kısalt ve İzle'}
+              </button>
             </div>
           </form>
+
           {error && (
-            <div className="p-4 bg-red-500/5 border border-red-500/20 text-red-400 text-sm rounded-2xl flex items-start gap-3">
-              <svg className="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
-              <span className="font-medium">{error}</span>
+            <div
+              role="alert"
+              className="px-3.5 py-2 rounded-md border border-[var(--danger)]/40 bg-[var(--danger)]/10 text-xs text-[var(--danger-text)]"
+            >
+              {error}
+            </div>
+          )}
+
+          {success && (
+            <div
+              role="status"
+              className="px-3.5 py-2 rounded-md border border-[var(--success)]/40 bg-[var(--success)]/10 text-xs text-[var(--success-text)]"
+            >
+              {success}
             </div>
           )}
         </section>
 
         {/* Link Listesi */}
-        <section className="bg-slate-900/30 border border-slate-800/60 backdrop-blur-2xl rounded-3xl shadow-2xl shadow-black/50 overflow-hidden">
-          <div className="p-6 border-b border-slate-800/60 flex items-center justify-between gap-4">
-            <div>
-              <h2 className="text-sm font-bold uppercase tracking-widest text-slate-400">Oluşturulan Linkler</h2>
-              <p className="text-xs text-slate-500 mt-1">Kısaltılan URL&apos;leriniz ve performans metrikleri</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => fetchDashboardData()}
-              disabled={refreshing}
-              className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800/80 border border-slate-700 text-slate-300 hover:bg-slate-700 hover:text-white transition disabled:opacity-50"
-            >
-              {refreshing ? 'Yenileniyor...' : 'Yenile'}
-            </button>
+        <section className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+          <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              Oluşturulan Bağlantılar
+            </h2>
+            <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
+              {links.length} kayıt
+            </span>
           </div>
-          <div className="max-h-[500px] overflow-y-auto divide-y divide-slate-800/60 custom-scrollbar">
+
+          <div className="max-h-[420px] overflow-y-auto divide-y divide-[var(--border-subtle)] custom-scrollbar">
             {links.length === 0 ? (
-              <div className="p-12 text-center">
-                <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-slate-800/50 flex items-center justify-center">
-                  <svg className="w-8 h-8 text-slate-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
-                  </svg>
-                </div>
-                <p className="text-sm text-slate-500 font-medium">Henüz link oluşturmadınız</p>
-                <p className="text-xs text-slate-600 mt-1">İlk linkinizi yukarıdaki formdan oluşturun</p>
+              <div className="px-4 py-10 text-center space-y-1">
+                <p className="text-sm text-[var(--text-secondary)]">Henüz bağlantı oluşturmadınız.</p>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Yukarıdaki alandan ilk kısa bağlantınızı oluşturabilirsiniz.
+                </p>
               </div>
             ) : (
               links.map((link) => {
@@ -383,42 +419,50 @@ export default function Dashboard() {
                 return (
                   <div
                     key={link.id}
-                    className={`p-5 hover:bg-slate-800/30 transition-all duration-300 ${
-                      deletingLink === link.id ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
+                    className={`px-4 py-3 hover:bg-[var(--bg-hover)] transition-colors ${
+                      deletingLink === link.id ? 'opacity-40' : 'opacity-100'
                     }`}
                   >
-                    <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
-                      <div className="flex-1 min-w-0 space-y-2">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2 py-1 bg-blue-500/10 border border-blue-500/20 rounded-lg text-xs font-bold text-blue-400">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2.5">
+                          <a
+                            href={shortUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-mono text-sm font-medium text-[var(--accent-text)] hover:underline"
+                          >
                             /{link.short_code}
+                          </a>
+                          <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
+                            {clickCount} tıklama
                           </span>
-                          <span className="text-xs text-slate-500">{clickCount} tıklama</span>
                         </div>
-                        <p className="text-sm text-slate-400 truncate font-mono">{link.original_url}</p>
+                        <p className="text-xs font-mono text-[var(--text-secondary)] truncate">
+                          {link.original_url}
+                        </p>
                       </div>
-                      <div className="flex items-center gap-2 w-full sm:w-auto">
-                        <div className="flex-1 sm:flex-none bg-slate-950/60 border border-slate-800 rounded-xl px-4 py-2 text-blue-400 font-mono text-sm truncate select-all">
-                          {shortUrl}
-                        </div>
+
+                      <div className="flex items-center gap-2 flex-shrink-0">
                         <button
+                          type="button"
                           onClick={() => handleCopy(link.short_code)}
-                          className={`px-4 py-2 rounded-xl font-semibold text-xs transition-all duration-200 flex-shrink-0 border active:scale-95 ${
+                          className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
                             copiedLink === link.short_code
-                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
-                              : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700 hover:text-white'
+                              ? 'border-[var(--success)]/50 bg-[var(--success)]/10 text-[var(--success-text)]'
+                              : 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--text-muted)]'
                           }`}
                         >
                           {copiedLink === link.short_code ? 'Kopyalandı' : 'Kopyala'}
                         </button>
                         <button
+                          type="button"
+                          aria-label={`/${link.short_code} bağlantısını sil`}
                           onClick={() => openDeleteModal(link)}
                           disabled={deletingLink === link.id}
-                          className="px-3 py-2 rounded-xl font-semibold text-xs transition-all duration-200 flex-shrink-0 border bg-red-500/10 border-red-500/20 text-red-400 hover:bg-red-500/20 hover:border-red-500/30 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="px-3 py-1.5 rounded-md text-xs font-medium border border-[var(--danger)]/40 text-[var(--danger-text)] hover:bg-[var(--danger)]/10 transition-colors disabled:opacity-50"
                         >
-                          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                          </svg>
+                          Sil
                         </button>
                       </div>
                     </div>
@@ -429,16 +473,14 @@ export default function Dashboard() {
           </div>
         </section>
 
-        {/* Koroplet Yoğunluk Haritası Modülü */}
-        <section className="bg-slate-900/30 border border-slate-800/60 backdrop-blur-2xl rounded-3xl shadow-2xl shadow-black/50 p-6 relative">
-          <div className="mb-4">
-            <h2 className="text-xs font-bold uppercase tracking-widest text-slate-400">Coğrafi Trafik Yoğunluğu</h2>
-            <p className="text-[11px] text-slate-500 font-mono mt-0.5">
-              Ülke bazlı toplam tıklama yoğunluk haritası (yerel harita verisi)
-            </p>
+        {/* Coğrafi Yoğunluk Haritası */}
+        <section className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+          <div className="px-4 py-3 border-b border-[var(--border-subtle)]">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              Coğrafi Trafik Yoğunluğu
+            </h2>
           </div>
-
-          <div className="w-full overflow-hidden bg-slate-950/40 border border-slate-900 rounded-2xl p-4">
+          <div className="p-4">
             {mounted && (
               <HighchartsReact
                 highcharts={Highcharts}
@@ -449,37 +491,28 @@ export default function Dashboard() {
           </div>
         </section>
 
-        {/* Derinlemesine Analitik Dağılım Kartları */}
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {/* Cihaz Tipi Dağılım Modülü */}
-          <div className="bg-slate-900/30 border border-slate-800/60 backdrop-blur-2xl p-5 rounded-2xl shadow-xl space-y-4">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center">
-                <svg className="w-4 h-4 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                </svg>
-              </div>
-              <h3 className="text-xs font-bold uppercase tracking-widest text-slate-400">Cihaz Tipleri</h3>
-            </div>
-            <div className="space-y-3">
+        {/* Cihaz, Tarayıcı ve İşletim Sistemi Dağılımları */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              Cihaz Tipleri
+            </h3>
+            <div className="space-y-2.5">
               {Object.keys(metrics.device).length === 0 ? (
-                <p className="text-xs text-slate-600 font-mono py-2">Veri yok</p>
+                <p className="text-xs text-[var(--text-muted)] font-mono">Veri yok</p>
               ) : (
                 Object.entries(metrics.device).map(([device, count]) => {
-                  const pct = Math.round((count / totalHits) * 100);
+                  const pct = Math.round((count / totalHitsDivisor) * 100);
                   return (
                     <div key={device} className="space-y-1">
-                      <div className="flex justify-between text-xs font-mono">
-                        <span className="text-slate-300">{device}</span>
-                        <span className="text-slate-500">
+                      <div className="flex justify-between text-xs font-mono tabular-nums">
+                        <span className="text-[var(--text-primary)]">{device}</span>
+                        <span className="text-[var(--text-muted)]">
                           {count} ({pct}%)
                         </span>
                       </div>
-                      <div className="w-full h-2 bg-slate-950 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-blue-500 to-blue-400 transition-all duration-500"
-                          style={{ width: `${pct}%` }}
-                        />
+                      <div className="w-full h-1.5 bg-[var(--bg-elevated)] rounded-sm overflow-hidden">
+                        <div className="h-full bg-[var(--accent)]" style={{ width: `${pct}%` }} />
                       </div>
                     </div>
                   );
@@ -488,33 +521,24 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {/* Tarayıcı Ailesi Dağılım Modülü */}
-          <div className="bg-slate-900/30 border border-slate-800/60 backdrop-blur-2xl p-5 rounded-2xl shadow-xl space-y-4">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center">
-                <svg className="w-4 h-4 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
-                </svg>
-              </div>
-              <h3 className="text-xs font-bold uppercase tracking-widest text-slate-400">Tarayıcı Detayları</h3>
-            </div>
-            <div className="space-y-3 max-h-[220px] overflow-y-auto pr-1 custom-scrollbar">
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              Tarayıcılar
+            </h3>
+            <div className="space-y-2.5 max-h-[200px] overflow-y-auto pr-1 custom-scrollbar">
               {Object.keys(metrics.browser).length === 0 ? (
-                <p className="text-xs text-slate-600 font-mono py-2">Veri yok</p>
+                <p className="text-xs text-[var(--text-muted)] font-mono">Veri yok</p>
               ) : (
                 Object.entries(metrics.browser).map(([browser, count]) => {
-                  const pct = Math.round((count / totalHits) * 100);
+                  const pct = Math.round((count / totalHitsDivisor) * 100);
                   return (
                     <div key={browser} className="space-y-1">
-                      <div className="flex justify-between text-xs font-mono">
-                        <span className="text-slate-300 truncate max-w-[180px]">{browser}</span>
-                        <span className="text-slate-500">{count}</span>
+                      <div className="flex justify-between text-xs font-mono tabular-nums gap-2">
+                        <span className="text-[var(--text-primary)] truncate">{browser}</span>
+                        <span className="text-[var(--text-muted)] flex-shrink-0">{count}</span>
                       </div>
-                      <div className="w-full h-2 bg-slate-950 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-indigo-500 to-indigo-400 transition-all duration-500"
-                          style={{ width: `${pct}%` }}
-                        />
+                      <div className="w-full h-1.5 bg-[var(--bg-elevated)] rounded-sm overflow-hidden">
+                        <div className="h-full bg-[var(--accent)]" style={{ width: `${pct}%` }} />
                       </div>
                     </div>
                   );
@@ -523,33 +547,24 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {/* İşletim Sistemi Dağılım Modülü */}
-          <div className="bg-slate-900/30 border border-slate-800/60 backdrop-blur-2xl p-5 rounded-2xl shadow-xl space-y-4">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-purple-500/10 border border-purple-500/20 flex items-center justify-center">
-                <svg className="w-4 h-4 text-purple-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                </svg>
-              </div>
-              <h3 className="text-xs font-bold uppercase tracking-widest text-slate-400">İşletim Sistemleri</h3>
-            </div>
-            <div className="space-y-3 max-h-[220px] overflow-y-auto pr-1 custom-scrollbar">
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              İşletim Sistemleri
+            </h3>
+            <div className="space-y-2.5 max-h-[200px] overflow-y-auto pr-1 custom-scrollbar">
               {Object.keys(metrics.os).length === 0 ? (
-                <p className="text-xs text-slate-600 font-mono py-2">Veri yok</p>
+                <p className="text-xs text-[var(--text-muted)] font-mono">Veri yok</p>
               ) : (
                 Object.entries(metrics.os).map(([os, count]) => {
-                  const pct = Math.round((count / totalHits) * 100);
+                  const pct = Math.round((count / totalHitsDivisor) * 100);
                   return (
                     <div key={os} className="space-y-1">
-                      <div className="flex justify-between text-xs font-mono">
-                        <span className="text-slate-300 truncate max-w-[180px]">{os}</span>
-                        <span className="text-slate-500">{count}</span>
+                      <div className="flex justify-between text-xs font-mono tabular-nums gap-2">
+                        <span className="text-[var(--text-primary)] truncate">{os}</span>
+                        <span className="text-[var(--text-muted)] flex-shrink-0">{count}</span>
                       </div>
-                      <div className="w-full h-2 bg-slate-950 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-purple-500 to-purple-400 transition-all duration-500"
-                          style={{ width: `${pct}%` }}
-                        />
+                      <div className="w-full h-1.5 bg-[var(--bg-elevated)] rounded-sm overflow-hidden">
+                        <div className="h-full bg-[var(--accent)]" style={{ width: `${pct}%` }} />
                       </div>
                     </div>
                   );
@@ -559,43 +574,49 @@ export default function Dashboard() {
           </div>
         </section>
 
-        {/* Gerçek Zamanlı Trafik Günlüğü */}
-        <section className="bg-slate-900/30 border border-slate-800/60 backdrop-blur-2xl rounded-3xl shadow-2xl shadow-black/50 overflow-hidden">
-          <div className="p-5 border-b border-slate-800/60">
-            <h3 className="text-xs font-bold uppercase tracking-widest text-slate-400">Canlı Bağlantı Günlüğü</h3>
-            <p className="text-[11px] text-slate-500 font-mono mt-0.5">Ağ ve konum inceleme verileri</p>
+        {/* Canlı Bağlantı Günlüğü */}
+        <section className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+          <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              Son Bağlantı Kayıtları
+            </h2>
+            <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
+              Son {Math.min(analytics.length, 15)} kayıt
+            </span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse font-mono text-xs">
+            <table className="w-full text-left border-collapse font-mono text-xs tabular-nums">
               <thead>
-                <tr className="bg-slate-950/60 text-slate-500 border-b border-slate-900 uppercase">
-                  <th className="p-4 font-bold">Kısa Kod</th>
-                  <th className="p-4 font-bold">İstemci IP</th>
-                  <th className="p-4 font-bold">Konum</th>
-                  <th className="p-4 font-bold">Ağ Sağlayıcı</th>
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)] uppercase">
+                  <th className="px-4 py-2.5 font-medium">Kısa Kod</th>
+                  <th className="px-4 py-2.5 font-medium">İstemci IP</th>
+                  <th className="px-4 py-2.5 font-medium">Konum</th>
+                  <th className="px-4 py-2.5 font-medium">Ağ Sağlayıcı</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-900 text-slate-300">
+              <tbody className="divide-y divide-[var(--border-subtle)] text-[var(--text-primary)]">
                 {analytics.slice(0, 15).map((log) => {
                   const parentLink = links.find((l) => l.id === log.link_id);
                   return (
-                    <tr key={log.id} className="hover:bg-slate-950/40 transition">
-                      <td className="p-4 text-blue-400 font-bold">/{parentLink?.short_code || '---'}</td>
-                      <td className="p-4 text-slate-400">{log.ip}</td>
-                      <td className="p-4">
-                        <span className="px-2 py-0.5 bg-slate-950 border border-slate-800 rounded text-slate-400 font-sans font-bold mr-2">
-                          {log.country}
-                        </span>
-                        <span className="text-slate-500">{log.city}</span>
+                    <tr key={log.id} className="hover:bg-[var(--bg-hover)] transition-colors">
+                      <td className="px-4 py-2.5 text-[var(--accent-text)] font-medium">
+                        /{parentLink?.short_code || '---'}
                       </td>
-                      <td className="p-4 text-slate-500 truncate max-w-[240px]">{log.isp}</td>
+                      <td className="px-4 py-2.5 text-[var(--text-secondary)]">{log.ip}</td>
+                      <td className="px-4 py-2.5">
+                        <span className="text-[var(--text-primary)] mr-2">{log.country}</span>
+                        <span className="text-[var(--text-muted)]">{log.city}</span>
+                      </td>
+                      <td className="px-4 py-2.5 text-[var(--text-secondary)] truncate max-w-[240px]">
+                        {log.isp}
+                      </td>
                     </tr>
                   );
                 })}
                 {analytics.length === 0 && (
                   <tr>
-                    <td colSpan="4" className="p-8 text-center text-slate-600 font-medium">
-                      Gelen trafik verisi bulunmuyor.
+                    <td colSpan="4" className="px-4 py-8 text-center text-[var(--text-muted)] font-sans">
+                      Henüz gelen trafik kaydı bulunmuyor.
                     </td>
                   </tr>
                 )}
@@ -605,40 +626,46 @@ export default function Dashboard() {
         </section>
       </main>
 
-      {/* Silme Onay Modal'ı */}
+      {/* Silme Onay Diyaloğu */}
       {deleteModalOpen && linkToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={closeDeleteModal} />
-          <div className="relative bg-slate-900/95 border border-slate-800 backdrop-blur-xl rounded-3xl shadow-2xl max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center flex-shrink-0">
-                <svg className="w-6 h-6 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                </svg>
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-white">Linki Sil</h3>
-                <p className="text-sm text-slate-400 mt-1">Bu işlem geri alınamaz.</p>
-              </div>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <div className="absolute inset-0 bg-black/70" onClick={closeDeleteModal} />
+          <div className="relative w-full max-w-md rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 space-y-4 shadow-xl">
+            <div className="space-y-1">
+              <h3 id="delete-dialog-title" className="text-base font-semibold text-[var(--text-primary)]">
+                Bağlantıyı Sil
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Bu işlem geri alınamaz ve bağlantıya ait analitik kayıtları da siler.
+              </p>
             </div>
 
-            <div className="bg-slate-950/50 border border-slate-800 rounded-xl p-4 space-y-2">
-              <p className="text-xs text-slate-500 font-mono">/{linkToDelete.short_code}</p>
-              <p className="text-sm text-slate-300 truncate">{linkToDelete.original_url}</p>
+            <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 space-y-1">
+              <p className="text-xs font-mono text-[var(--accent-text)]">/{linkToDelete.short_code}</p>
+              <p className="text-xs font-mono text-[var(--text-secondary)] truncate">
+                {linkToDelete.original_url}
+              </p>
             </div>
 
-            <div className="flex gap-3 pt-2">
+            <div className="flex justify-end gap-2 pt-1">
               <button
+                type="button"
                 onClick={closeDeleteModal}
                 disabled={deletingLink === linkToDelete.id}
-                className="flex-1 px-4 py-3 bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold text-sm transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="px-4 py-2 rounded-md text-xs font-medium border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-50"
               >
                 İptal
               </button>
               <button
+                type="button"
                 onClick={() => handleDelete(linkToDelete.id)}
                 disabled={deletingLink === linkToDelete.id}
-                className="flex-1 px-4 py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl font-semibold text-sm transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-red-600/10"
+                className="px-4 py-2 rounded-md text-xs font-medium bg-[var(--danger)] hover:opacity-90 text-white transition-opacity disabled:opacity-50"
               >
                 {deletingLink === linkToDelete.id ? 'Siliniyor...' : 'Sil'}
               </button>
