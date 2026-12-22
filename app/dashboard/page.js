@@ -1,69 +1,118 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { supabase } from '../../lib/supabase';
+import { useEffect, useState, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
-import { createShortUrl, deleteShortUrl } from '../actions';
+import {
+  createShortUrl,
+  deleteShortUrl,
+  getDashboardDataAction,
+} from '../actions';
 import Header from '../../components/Header';
 import Breadcrumbs from '../../components/Breadcrumbs';
 import { useAuth } from '../../contexts/AuthContext';
 import Highcharts from 'highcharts/highmaps';
 import HighchartsReact from 'highcharts-react-official';
+import worldMap from '@highcharts/map-collection/custom/world.topo.json';
 
-// Highcharts accessibility warning'ini devre dışı bırak
 if (typeof Highcharts === 'object') {
   Highcharts.setOptions({
     accessibility: {
-      enabled: false
-    }
+      enabled: false,
+    },
   });
 }
 
+const emptySubscribe = () => () => {};
+
 export default function Dashboard() {
-  const { user, signOut } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const [links, setLinks] = useState([]);
   const [analytics, setAnalytics] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [urlInput, setUrlInput] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
   const [copiedLink, setCopiedLink] = useState(null);
-  
+  const origin = useSyncExternalStore(
+    emptySubscribe,
+    () => window.location.origin,
+    () => ''
+  );
+  const mounted = Boolean(origin);
+
   // Silme Modal State'leri
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [linkToDelete, setLinkToDelete] = useState(null);
   const [deletingLink, setDeletingLink] = useState(null);
-  
+
   const router = useRouter();
 
+  const fetchDashboardData = useCallback(
+    async () => {
+      setRefreshing(true);
+
+      try {
+        const res = await getDashboardDataAction();
+        if (res?.unauthorized) {
+          router.replace('/login');
+          return;
+        }
+        if (res?.error) {
+          setError(res.error);
+        } else {
+          setLinks(res?.links || []);
+          setAnalytics(res?.analytics || []);
+        }
+      } catch {
+        setError('Dashboard verileri yüklenirken hata oluştu.');
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [router]
+  );
+
   useEffect(() => {
-    if (user) {
-      fetchDashboardData(user.id);
+    if (authLoading) return;
+    if (!user) {
+      router.replace('/login');
+      return;
     }
-  }, [user]);
 
-  async function fetchDashboardData(userId, showLoading = true) {
-    if (showLoading) setLoading(true);
-    const { data: linksData } = await supabase
-      .from('links')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false });
+    let active = true;
 
-    setLinks(linksData || []);
-
-    if (linksData && linksData.length > 0) {
-      const linkIds = linksData.map(l => l.id);
-      const { data: analyticsData } = await supabase
-        .from('analytics')
-        .select('*')
-        .in('link_id', linkIds);
-
-      setAnalytics(analyticsData || []);
+    async function loadInitialData() {
+      try {
+        const res = await getDashboardDataAction();
+        if (!active) return;
+        if (res?.unauthorized) {
+          router.replace('/login');
+          return;
+        }
+        if (res?.error) {
+          setError(res.error);
+        } else {
+          setLinks(res?.links || []);
+          setAnalytics(res?.analytics || []);
+        }
+      } catch {
+        if (active) {
+          setError('Dashboard verileri yüklenirken hata oluştu.');
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
     }
-    if (showLoading) setLoading(false);
-  }
+
+    loadInitialData();
+    return () => {
+      active = false;
+    };
+  }, [authLoading, user, router]);
 
   async function handleCreate(e) {
     e.preventDefault();
@@ -72,41 +121,40 @@ export default function Dashboard() {
     setActionLoading(true);
 
     const formData = new FormData(e.target);
-    const response = await createShortUrl(formData, user.id);
+    const response = await createShortUrl(formData);
 
     setActionLoading(false);
     if (response.error) {
       setError(response.error);
-    } else {
+    } else if (response.data) {
       setUrlInput('');
-      // Yeni linki state'e ekle
-      setLinks(prev => [response.data, ...prev]);
+      setLinks((prev) => [response.data, ...prev]);
       setSuccess('Link başarıyla oluşturuldu!');
       setTimeout(() => setSuccess(null), 3000);
     }
   }
 
   async function handleCopy(shortCode) {
-    const baseUrl = window.location.origin;
-    const fullUrl = `${baseUrl}/${shortCode}`;
+    const fullUrl = `${origin || window.location.origin}/${shortCode}`;
     try {
       await navigator.clipboard.writeText(fullUrl);
       setCopiedLink(shortCode);
       setTimeout(() => setCopiedLink(null), 2000);
-    } catch (err) {
+    } catch {
       setError('Panoya kopyalama başarısız oldu.');
     }
   }
 
   async function handleDelete(linkId) {
     setDeletingLink(linkId);
-    const response = await deleteShortUrl(linkId, user.id);
+    const response = await deleteShortUrl(linkId);
     setDeletingLink(null);
 
     if (response.error) {
       setError(response.error);
     } else {
-      setLinks(prev => prev.filter(l => l.id !== linkId));
+      setLinks((prev) => prev.filter((l) => l.id !== linkId));
+      setAnalytics((prev) => prev.filter((a) => a.link_id !== linkId));
       setDeleteModalOpen(false);
       setLinkToDelete(null);
     }
@@ -122,92 +170,106 @@ export default function Dashboard() {
     setLinkToDelete(null);
   }
 
-  // Veri Metrik Ayrıştırma Motorları
-  const metrics = analytics.reduce((acc, curr) => {
-    // OS Dağılımı (Versiyonlu)
-    const osKey = `${curr.os} ${curr.os_version}`;
-    acc.os[osKey] = (acc.os[osKey] || 0) + 1;
+  // Veri Metrik Ayrıştırma Motoru
+  const metrics = useMemo(() => {
+    return analytics.reduce(
+      (acc, curr) => {
+        const osKey = `${curr.os || 'Diğer'} ${curr.os_version || ''}`.trim();
+        acc.os[osKey] = (acc.os[osKey] || 0) + 1;
 
-    // Tarayıcı Dağılımı (Versiyonlu)
-    const browserKey = `${curr.browser} ${curr.browser_version}`;
-    acc.browser[browserKey] = (acc.browser[browserKey] || 0) + 1;
+        const browserKey = `${curr.browser || 'Diğer'} ${curr.browser_version || ''}`.trim();
+        acc.browser[browserKey] = (acc.browser[browserKey] || 0) + 1;
 
-    // Cihaz Tipi Dağılımı
-    acc.device[curr.device_type] = (acc.device[curr.device_type] || 0) + 1;
+        const deviceKey = curr.device_type || 'Bilinmiyor';
+        acc.device[deviceKey] = (acc.device[deviceKey] || 0) + 1;
 
-    // Ülke Dağılımı
-    acc.country[curr.country] = (acc.country[curr.country] || 0) + 1;
+        const countryRaw = (curr.country || '').trim();
+        if (/^[a-zA-Z]{2}$/.test(countryRaw)) {
+          const code = countryRaw.toLowerCase();
+          acc.country[code] = (acc.country[code] || 0) + 1;
+        }
 
-    return acc;
-  }, { os: {}, browser: {}, device: {}, country: {} });
+        return acc;
+      },
+      { os: {}, browser: {}, device: {}, country: {} }
+    );
+  }, [analytics]);
 
   const totalHits = analytics.length || 1;
 
-  // Highcharts harita konfigürasyonu
-  const mapOptions = {
-    chart: {
-      backgroundColor: 'transparent',
-      height: 350,
-    },
-    title: {
-      text: null
-    },
-    mapNavigation: {
-      enabled: false
-    },
-    colorAxis: {
-      min: 0,
-      max: Math.max(...Object.values(metrics.country), 1),
-      stops: [
-        [0, '#1e293b'],
-        [0.2, '#1e40af'],
-        [0.5, '#2563eb'],
-        [1, '#3b82f6']
-      ],
-      labels: {
-        style: {
-          color: '#94a3b8'
-        }
-      }
-    },
-    tooltip: {
-      backgroundColor: 'rgba(15, 23, 42, 0.95)',
-      borderColor: '#334155',
-      borderRadius: 12,
-      style: {
-        color: '#60a5fa',
-        fontSize: '12px',
-        fontWeight: 'bold'
-      },
-      formatter: function() {
-        const count = metrics.country[this.point['hc-key']] || 0;
-        return `${this.point.name}: ${count} Tıklanma`;
-      }
-    },
-    series: [{
-      type: 'map',
-      mapData: 'https://code.highcharts.com/mapdata/custom/world-continents.js',
-      data: Object.entries(metrics.country).map(([code, count]) => ({
-        'hc-key': code.toLowerCase(),
-        value: count
-      })),
-      name: 'Tıklanma',
-      states: {
-        hover: {
-          color: '#60a5fa',
-          borderColor: '#93c5fd'
-        }
-      },
-      borderColor: '#334155',
-      borderWidth: 0.5,
-      nullColor: '#1e293b'
-    }],
-    credits: {
-      enabled: false
-    }
-  };
+  // Tamamen yerel @highcharts/map-collection TopoJSON ile harita konfigürasyonu
+  const mapOptions = useMemo(() => {
+    const countryValues = Object.values(metrics.country);
+    const maxVal = countryValues.length > 0 ? Math.max(...countryValues, 1) : 1;
 
-  if (loading) {
+    return {
+      chart: {
+        map: worldMap,
+        backgroundColor: 'transparent',
+        height: 350,
+      },
+      title: {
+        text: null,
+      },
+      mapNavigation: {
+        enabled: false,
+      },
+      colorAxis: {
+        min: 0,
+        max: maxVal,
+        stops: [
+          [0, '#1e293b'],
+          [0.2, '#1e40af'],
+          [0.5, '#2563eb'],
+          [1, '#3b82f6'],
+        ],
+        labels: {
+          style: {
+            color: '#94a3b8',
+          },
+        },
+      },
+      tooltip: {
+        backgroundColor: 'rgba(15, 23, 42, 0.95)',
+        borderColor: '#334155',
+        borderRadius: 12,
+        style: {
+          color: '#60a5fa',
+          fontSize: '12px',
+          fontWeight: 'bold',
+        },
+        formatter: function () {
+          const count = this.point.value ?? 0;
+          return `${this.point.name}: ${count} Tıklanma`;
+        },
+      },
+      series: [
+        {
+          type: 'map',
+          joinBy: ['hc-key', 'hc-key'],
+          data: Object.entries(metrics.country).map(([code, count]) => ({
+            'hc-key': code,
+            value: count,
+          })),
+          name: 'Tıklanma',
+          states: {
+            hover: {
+              color: '#60a5fa',
+              borderColor: '#93c5fd',
+            },
+          },
+          borderColor: '#334155',
+          borderWidth: 0.5,
+          nullColor: '#1e293b',
+        },
+      ],
+      credits: {
+        enabled: false,
+      },
+    };
+  }, [metrics.country]);
+
+  if (authLoading || loading || !user) {
     return (
       <div className="min-h-screen bg-[#090d16] flex items-center justify-center text-slate-400 font-mono text-xs tracking-widest">
         METRIKLER_YUKLENIYOR...
@@ -217,19 +279,17 @@ export default function Dashboard() {
 
   return (
     <div className="min-h-screen bg-[#060913] text-slate-100 overflow-hidden relative selection:bg-blue-500/30 selection:text-blue-200">
-      
       {/* Header */}
       <Header />
-      
+
       {/* Arka Plan Ortam Aydınlatmaları */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[1000px] h-[400px] bg-gradient-to-b from-blue-600/10 to-transparent blur-[140px] pointer-events-none" />
       <div className="absolute top-[30%] right-10 w-[350px] h-[350px] bg-indigo-600/5 blur-[100px] rounded-full pointer-events-none" />
 
       <main className="relative z-10 max-w-7xl mx-auto px-6 pt-24 pb-24 space-y-8">
-        
         {/* Breadcrumbs */}
         <Breadcrumbs items={[{ label: 'Dashboard' }]} />
-        
+
         {/* Toast Notification */}
         {success && (
           <div className="fixed top-24 right-6 z-50 animate-slide-in">
@@ -245,10 +305,12 @@ export default function Dashboard() {
         )}
 
         {/* Link Kısaltma Paneli */}
-        <section className="bg-slate-900/30 border border-slate-800/60 backdrop-blur-2xl p-6 md:p-8 rounded-3xl shadow-2xl shadow-black/50">
+        <section className="bg-slate-900/30 border border-slate-800/60 backdrop-blur-2xl p-6 md:p-8 rounded-3xl shadow-2xl shadow-black/50 space-y-4">
           <form onSubmit={handleCreate} className="space-y-4">
             <div className="space-y-2">
-              <label className="block text-xs font-bold uppercase tracking-widest text-slate-400/80">Analiz Edilecek URL</label>
+              <label className="block text-xs font-bold uppercase tracking-widest text-slate-400/80">
+                Analiz Edilecek URL
+              </label>
               <div className="relative group flex flex-col sm:flex-row gap-3">
                 <div className="relative flex-1">
                   <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-500 group-focus-within:text-blue-400 transition-colors duration-200">
@@ -288,9 +350,19 @@ export default function Dashboard() {
 
         {/* Link Listesi */}
         <section className="bg-slate-900/30 border border-slate-800/60 backdrop-blur-2xl rounded-3xl shadow-2xl shadow-black/50 overflow-hidden">
-          <div className="p-6 border-b border-slate-800/60">
-            <h2 className="text-sm font-bold uppercase tracking-widest text-slate-400">Oluşturulan Linkler</h2>
-            <p className="text-xs text-slate-500 mt-1">Kısaltılan URL'leriniz ve performans metrikleri</p>
+          <div className="p-6 border-b border-slate-800/60 flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-bold uppercase tracking-widest text-slate-400">Oluşturulan Linkler</h2>
+              <p className="text-xs text-slate-500 mt-1">Kısaltılan URL&apos;leriniz ve performans metrikleri</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => fetchDashboardData()}
+              disabled={refreshing}
+              className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800/80 border border-slate-700 text-slate-300 hover:bg-slate-700 hover:text-white transition disabled:opacity-50"
+            >
+              {refreshing ? 'Yenileniyor...' : 'Yenile'}
+            </button>
           </div>
           <div className="max-h-[500px] overflow-y-auto divide-y divide-slate-800/60 custom-scrollbar">
             {links.length === 0 ? (
@@ -305,13 +377,12 @@ export default function Dashboard() {
               </div>
             ) : (
               links.map((link) => {
-                const linkAnalytics = analytics.filter(a => a.link_id === link.id);
-                const clickCount = linkAnalytics.length;
-                const baseUrl = window.location.origin;
-                const shortUrl = `${baseUrl}/${link.short_code}`;
+                const linkAnalytics = analytics.filter((a) => a.link_id === link.id);
+                const clickCount = Math.max(linkAnalytics.length, link.clicks || 0);
+                const shortUrl = origin ? `${origin}/${link.short_code}` : `/${link.short_code}`;
                 return (
-                  <div 
-                    key={link.id} 
+                  <div
+                    key={link.id}
                     className={`p-5 hover:bg-slate-800/30 transition-all duration-300 ${
                       deletingLink === link.id ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
                     }`}
@@ -319,7 +390,9 @@ export default function Dashboard() {
                     <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
                       <div className="flex-1 min-w-0 space-y-2">
                         <div className="flex items-center gap-2">
-                          <span className="px-2 py-1 bg-blue-500/10 border border-blue-500/20 rounded-lg text-xs font-bold text-blue-400">/{link.short_code}</span>
+                          <span className="px-2 py-1 bg-blue-500/10 border border-blue-500/20 rounded-lg text-xs font-bold text-blue-400">
+                            /{link.short_code}
+                          </span>
                           <span className="text-xs text-slate-500">{clickCount} tıklama</span>
                         </div>
                         <p className="text-sm text-slate-400 truncate font-mono">{link.original_url}</p>
@@ -360,21 +433,24 @@ export default function Dashboard() {
         <section className="bg-slate-900/30 border border-slate-800/60 backdrop-blur-2xl rounded-3xl shadow-2xl shadow-black/50 p-6 relative">
           <div className="mb-4">
             <h2 className="text-xs font-bold uppercase tracking-widest text-slate-400">Coğrafi Trafik Yoğunluğu</h2>
-            <p className="text-[11px] text-slate-500 font-mono mt-0.5">Ülke bazlı toplam tıklama yoğunluk haritası</p>
+            <p className="text-[11px] text-slate-500 font-mono mt-0.5">
+              Ülke bazlı toplam tıklama yoğunluk haritası (yerel harita verisi)
+            </p>
           </div>
-          
+
           <div className="w-full overflow-hidden bg-slate-950/40 border border-slate-900 rounded-2xl p-4">
-            <HighchartsReact
-              highcharts={Highcharts}
-              options={mapOptions}
-              constructorType={'mapChart'}
-            />
+            {mounted && (
+              <HighchartsReact
+                highcharts={Highcharts}
+                options={mapOptions}
+                constructorType={'mapChart'}
+              />
+            )}
           </div>
         </section>
 
         {/* Derinlemesine Analitik Dağılım Kartları */}
         <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          
           {/* Cihaz Tipi Dağılım Modülü */}
           <div className="bg-slate-900/30 border border-slate-800/60 backdrop-blur-2xl p-5 rounded-2xl shadow-xl space-y-4">
             <div className="flex items-center gap-2">
@@ -395,10 +471,15 @@ export default function Dashboard() {
                     <div key={device} className="space-y-1">
                       <div className="flex justify-between text-xs font-mono">
                         <span className="text-slate-300">{device}</span>
-                        <span className="text-slate-500">{count} ({pct}%)</span>
+                        <span className="text-slate-500">
+                          {count} ({pct}%)
+                        </span>
                       </div>
                       <div className="w-full h-2 bg-slate-950 rounded-full overflow-hidden">
-                        <div className="h-full bg-gradient-to-r from-blue-500 to-blue-400 transition-all duration-500" style={{ width: `${pct}%` }} />
+                        <div
+                          className="h-full bg-gradient-to-r from-blue-500 to-blue-400 transition-all duration-500"
+                          style={{ width: `${pct}%` }}
+                        />
                       </div>
                     </div>
                   );
@@ -430,7 +511,10 @@ export default function Dashboard() {
                         <span className="text-slate-500">{count}</span>
                       </div>
                       <div className="w-full h-2 bg-slate-950 rounded-full overflow-hidden">
-                        <div className="h-full bg-gradient-to-r from-indigo-500 to-indigo-400 transition-all duration-500" style={{ width: `${pct}%` }} />
+                        <div
+                          className="h-full bg-gradient-to-r from-indigo-500 to-indigo-400 transition-all duration-500"
+                          style={{ width: `${pct}%` }}
+                        />
                       </div>
                     </div>
                   );
@@ -462,7 +546,10 @@ export default function Dashboard() {
                         <span className="text-slate-500">{count}</span>
                       </div>
                       <div className="w-full h-2 bg-slate-950 rounded-full overflow-hidden">
-                        <div className="h-full bg-gradient-to-r from-purple-500 to-purple-400 transition-all duration-500" style={{ width: `${pct}%` }} />
+                        <div
+                          className="h-full bg-gradient-to-r from-purple-500 to-purple-400 transition-all duration-500"
+                          style={{ width: `${pct}%` }}
+                        />
                       </div>
                     </div>
                   );
@@ -470,10 +557,9 @@ export default function Dashboard() {
               )}
             </div>
           </div>
-
         </section>
 
-        {/* Gerçek Zamanlı Trafik Günlüğü (Ağ ve Konum İnceleme) */}
+        {/* Gerçek Zamanlı Trafik Günlüğü */}
         <section className="bg-slate-900/30 border border-slate-800/60 backdrop-blur-2xl rounded-3xl shadow-2xl shadow-black/50 overflow-hidden">
           <div className="p-5 border-b border-slate-800/60">
             <h3 className="text-xs font-bold uppercase tracking-widest text-slate-400">Canlı Bağlantı Günlüğü</h3>
@@ -491,13 +577,15 @@ export default function Dashboard() {
               </thead>
               <tbody className="divide-y divide-slate-900 text-slate-300">
                 {analytics.slice(0, 15).map((log) => {
-                  const parentLink = links.find(l => l.id === log.link_id);
+                  const parentLink = links.find((l) => l.id === log.link_id);
                   return (
                     <tr key={log.id} className="hover:bg-slate-950/40 transition">
                       <td className="p-4 text-blue-400 font-bold">/{parentLink?.short_code || '---'}</td>
                       <td className="p-4 text-slate-400">{log.ip}</td>
                       <td className="p-4">
-                        <span className="px-2 py-0.5 bg-slate-950 border border-slate-800 rounded text-slate-400 font-sans font-bold mr-2">{log.country}</span>
+                        <span className="px-2 py-0.5 bg-slate-950 border border-slate-800 rounded text-slate-400 font-sans font-bold mr-2">
+                          {log.country}
+                        </span>
                         <span className="text-slate-500">{log.city}</span>
                       </td>
                       <td className="p-4 text-slate-500 truncate max-w-[240px]">{log.isp}</td>
@@ -533,7 +621,7 @@ export default function Dashboard() {
                 <p className="text-sm text-slate-400 mt-1">Bu işlem geri alınamaz.</p>
               </div>
             </div>
-            
+
             <div className="bg-slate-950/50 border border-slate-800 rounded-xl p-4 space-y-2">
               <p className="text-xs text-slate-500 font-mono">/{linkToDelete.short_code}</p>
               <p className="text-sm text-slate-300 truncate">{linkToDelete.original_url}</p>

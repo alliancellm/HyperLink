@@ -1,7 +1,12 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect } from 'react';
-import { supabase } from '../lib/supabase';
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import {
+  registerAction,
+  loginAction,
+  logoutAction,
+  getCurrentUserAction,
+} from '@/app/actions';
 
 const AuthContext = createContext(null);
 
@@ -9,54 +14,76 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    // Initial auth check
-    checkUser();
-
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event, session) => {
-        setUser(session?.user || null);
-        setLoading(false);
-      }
-    );
-
-    return () => subscription.unsubscribe();
+  const refreshUser = useCallback(async () => {
+    try {
+      const res = await getCurrentUserAction();
+      setUser(res?.user || null);
+    } catch {
+      setUser(null);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  async function checkUser() {
-    const { data: { user } } = await supabase.auth.getUser();
-    setUser(user);
-    setLoading(false);
+  useEffect(() => {
+    let active = true;
+
+    async function loadUser() {
+      try {
+        const res = await getCurrentUserAction();
+        if (active) {
+          setUser(res?.user || null);
+        }
+      } catch {
+        if (active) {
+          setUser(null);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    loadUser();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function signUp(email, password) {
+    const formData = new FormData();
+    formData.append('email', email);
+    formData.append('password', password);
+    const res = await registerAction(formData);
+    if (res?.error) {
+      throw new Error(res.error);
+    }
+    return res;
   }
 
   async function signIn(email, password) {
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) throw error;
-    return data;
-  }
-
-  async function signUp(email, password) {
-    const { data, error } = await supabase.auth.signUp({ email, password });
-    if (error) throw error;
-    return data;
+    const formData = new FormData();
+    formData.append('email', email);
+    formData.append('password', password);
+    const res = await loginAction(formData);
+    if (res?.error) {
+      throw new Error(res.error);
+    }
+    setUser(res?.user || null);
+    return res;
   }
 
   async function signOut() {
-    const { error } = await supabase.auth.signOut();
-    if (error) throw error;
+    await logoutAction();
     setUser(null);
   }
 
-  const value = {
-    user,
-    loading,
-    signIn,
-    signUp,
-    signOut,
-  };
-
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={{ user, loading, signUp, signIn, signOut, refreshUser }}>
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth() {

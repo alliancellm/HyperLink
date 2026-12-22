@@ -163,7 +163,7 @@ export default function Home() {
               </svg>
             </div>
             <h3 className="font-bold text-sm text-slate-200">Güvenli ve İzole Altyapı</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">Supabase tabanlı Row Level Security mimarisi sayesinde verileriniz sadece size özel kalır.</p>
+            <p className="text-xs text-slate-400 leading-relaxed">Tamamen yerel SQLite veritabanı ve HttpOnly JWT oturum mimarisiyle verileriniz kendi sunucunuzda güvende kalır.</p>
           </div>
 
           <div className="bg-slate-950/40 border border-slate-900 p-5 rounded-2xl space-y-2">
